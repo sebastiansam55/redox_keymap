@@ -11,3 +11,4 @@ scripts/__pycache__/*
 
 # Firmware archive
 archive/
+__pycache__/

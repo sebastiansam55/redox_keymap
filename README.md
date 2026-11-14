@@ -36,6 +36,7 @@ gen_keymap.py               Injects private/keycodes.inc + private/cases.inc →
 build.sh                    One-shot: generate → compile → flash
 qmk_hid_tool.py             Host-side HID tool (ping, echo, raw, type-clipboard, listen)
 qmk-hid-clipboard.service   Systemd user service unit for the listen daemon
+windows/                    Windows equivalent of the service (logon Scheduled Task + supervisor)
 qmk_buttons.example.json    Example button action config — copy to ~/.config/qmk_buttons.json
 scripts/                    Helper scripts for use as qmk_buttons.json shell actions
 private/                    Gitignored — personal keycodes, macros, and TOTP secrets
@@ -349,6 +350,48 @@ systemctl --user import-environment WAYLAND_DISPLAY XDG_RUNTIME_DIR DISPLAY
 
 Then remove the `Environment=WAYLAND_DISPLAY=…` line from the unit file and run
 `systemctl --user daemon-reload`.
+
+## Running `listen` on Windows
+
+`windows/` holds the Windows equivalent of `qmk-hid-clipboard.service`. It does the same jobs: types the clipboard on `TYPCLIP`, runs `HIDB_N` actions and sends the `0x06` time sync that `KC_TOTP` needs.
+
+A real Windows Service runs in session 0 and cannot read your desktop clipboard. So, like a systemd *user* unit, the daemon runs as a **per-user Scheduled Task** triggered at logon:
+
+| systemd unit | Windows |
+|---|---|
+| `WantedBy=graphical-session.target` | Task trigger: *At log on* of your user, non-elevated |
+| `ExecStart=python3 qmk_hid_tool.py … listen` | `pythonw.exe windows\qmk_hid_service.pyw … listen` (no console window) |
+| `Restart=on-failure`, `RestartSec=5` | `qmk_hid_service.pyw` re-runs the daemon 5 s after a crash; single instance via a named mutex |
+| `journalctl --user -u …` | `%LOCALAPPDATA%\qmk_hid\daemon.log` (rotated at ~1 MB) |
+| udev rule / `WAYLAND_DISPLAY` | Not needed: Windows grants user access to the Raw HID interface, and the clipboard is read through the Win32 API |
+
+### Install
+
+Requires Python 3.10+ from python.org (`hidapi` is pip-installed automatically if missing):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File windows\install-service.ps1
+```
+
+Options: `-Vid 0x4D44 -ProductId 0x5244 -TimeoutMs 8000 -ConfigPath <json> -LogPath <log> -PythonW <path> -DebugLog`.
+
+On first install it copies `windows\qmk_buttons.windows.example.json` to `%USERPROFILE%\.config\qmk_buttons.json`. Edit that file to change button actions. Shell commands run through `cmd.exe`, so use Windows commands, not `notify-send` or `playerctl`. `case-transform` works unchanged. Media and volume buttons need no entries: the firmware sends native keycodes when it detects Windows.
+
+```powershell
+Get-ScheduledTask -TaskName 'QMK HID Clipboard' | Get-ScheduledTaskInfo   # status
+Get-Content "$env:LOCALAPPDATA\qmk_hid\daemon.log" -Wait -Tail 50           # follow logs
+Stop-ScheduledTask  -TaskName 'QMK HID Clipboard'                          # stop
+Start-ScheduledTask -TaskName 'QMK HID Clipboard'                          # start
+powershell -ExecutionPolicy Bypass -File windows\uninstall-service.ps1    # remove
+```
+
+Re-run the installer after changing options or moving the repo.
+
+### Windows-specific behaviour in `qmk_hid_tool.py`
+
+- Works with both `hid` packages: `pip install hidapi` (cython-hidapi, bundles `hidapi.dll` on Windows, `hid.device`) and `hid` (pyhidapi, `hid.Device`).
+- Reads the clipboard natively (`CF_UNICODETEXT`), so no PowerShell window flashes. CRLF line endings become LF, giving one Enter per line on every OS.
+- `--wait` keeps polling until the keyboard is plugged in instead of exiting. `--log-file PATH` sends output to a file, which `pythonw.exe` needs because it has no console.
 
 ## Scripts (`scripts/`)
 

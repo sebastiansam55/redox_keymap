@@ -1,0 +1,13 @@
+{
+  "_comment": "Windows button actions. Shell commands run through cmd.exe with no console window. Media/volume keys (HIDB 5, 9, 10, 19, 20) are not needed here: the firmware sends native KC_MPLY/KC_VOLU/... when it detects Windows. Copied to %USERPROFILE%\\.config\\qmk_buttons.json by install-service.ps1.",
+  "on_disconnect": "",
+  "on_reconnect": "",
+  "buttons": {
+    "4":  {"action": "shell", "command": "start \"\" ms-screenclip:"},
+    "6":  {"action": "case-transform", "transform": "upper"},
+    "7":  {"action": "case-transform", "transform": "lower"},
+    "8":  {"action": "case-transform", "transform": "sentence"},
+    "31": {"action": "shell", "command": "start \"\" https://chat.google.com"},
+    "36": {"action": "shell", "command": "start \"\" explorer.exe \"%USERPROFILE%\\Pictures\\Screenshots\""}
+  }
+}

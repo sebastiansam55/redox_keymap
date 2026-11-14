@@ -45,6 +45,55 @@ except ImportError:
 
 import struct
 
+IS_WINDOWS = platform.system() == "Windows"
+
+# ---------------------------------------------------------------------------
+# hid API compatibility
+# ---------------------------------------------------------------------------
+# Two different PyPI packages install a module called ``hid``:
+#   * ``hid``    (pyhidapi, ctypes)  -> hid.Device(path=...)
+#   * ``hidapi`` (cython-hidapi)     -> hid.device(); dev.open_path(...)
+# `pip install hidapi` on Windows gives the latter (it bundles hidapi.dll), so
+# provide a hid.Device-style wrapper when only the lowercase class exists.
+
+if not hasattr(hid, "Device") and hasattr(hid, "device"):
+    class _CompatDevice:
+        def __init__(self, vid=None, pid=None, serial=None, path=None):
+            self._dev = hid.device()
+            if path is not None:
+                self._dev.open_path(path)
+            else:
+                self._dev.open(vid, pid, serial)
+
+        @property
+        def nonblocking(self):
+            return False
+
+        @nonblocking.setter
+        def nonblocking(self, value):
+            self._dev.set_nonblocking(1 if value else 0)
+
+        def write(self, data):
+            n = self._dev.write(bytes(data))
+            if n < 0:
+                raise OSError(f"hid write failed: {self._dev.error()}")
+            return n
+
+        def read(self, size, timeout=None):
+            data = self._dev.read(size, timeout or 0)
+            # cython-hidapi returns [] on timeout; on a disconnect it raises
+            # OSError (newer) or returns [] forever (older).  Surface errors.
+            return bytes(data)
+
+        @property
+        def error(self):
+            return self._dev.error()
+
+        def close(self):
+            self._dev.close()
+
+    hid.Device = _CompatDevice
+
 # ---------------------------------------------------------------------------
 # Constants (match your keyboard's config.h / info.json)
 # ---------------------------------------------------------------------------
@@ -165,9 +214,57 @@ class RawCommand(Command):
 # Clipboard helper
 # ---------------------------------------------------------------------------
 
+def _read_clipboard_windows() -> str:
+    """Read CF_UNICODETEXT via the Win32 API (ctypes, no console window)."""
+    import ctypes
+    from ctypes import wintypes
+
+    CF_UNICODETEXT = 13
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    user32.OpenClipboard.restype = wintypes.BOOL
+    user32.GetClipboardData.argtypes = [wintypes.UINT]
+    user32.GetClipboardData.restype = wintypes.HANDLE
+    user32.IsClipboardFormatAvailable.argtypes = [wintypes.UINT]
+    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalLock.restype = wintypes.LPVOID
+    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+
+    # Another app may briefly hold the clipboard (e.g. right after Ctrl+C).
+    for _ in range(20):
+        if user32.OpenClipboard(None):
+            break
+        time.sleep(0.025)
+    else:
+        raise RuntimeError("Could not open the Windows clipboard (in use by another app).")
+    try:
+        if not user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
+            return ""
+        handle = user32.GetClipboardData(CF_UNICODETEXT)
+        if not handle:
+            return ""
+        ptr = kernel32.GlobalLock(handle)
+        if not ptr:
+            return ""
+        try:
+            return ctypes.wstring_at(ptr)
+        finally:
+            kernel32.GlobalUnlock(handle)
+    finally:
+        user32.CloseClipboard()
+
+
+def normalize_newlines(text: str) -> str:
+    """CRLF / CR -> LF so the keyboard types one Enter per line break."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def read_clipboard() -> str:
     """Read the system clipboard contents.  No external Python deps required."""
     system = platform.system()
+    if system == "Windows":
+        return _read_clipboard_windows()
     if system == "Darwin":
         cmds = [["pbpaste"]]
     elif system == "Windows":
@@ -198,6 +295,18 @@ def read_clipboard() -> str:
         "On Linux, install one of: wl-paste (Wayland), xclip, or xsel."
     )
 
+
+
+def spawn_shell(cmd: str) -> None:
+    """Run a configured shell action in the background.
+
+    On Windows the daemon runs under pythonw.exe (no console), so suppress the
+    cmd.exe window that would otherwise flash up; GUI programs still appear.
+    """
+    kwargs = {}
+    if IS_WINDOWS:
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    subprocess.Popen(cmd, shell=True, **kwargs)
 
 
 def to_sentence_case(text: str) -> str:
@@ -245,7 +354,7 @@ class TypeClipboardCommand(Command):
 
     def __init__(self, text: str | None = None, delay_ms: int = 0) -> None:
         raw_text = text if text is not None else read_clipboard()
-        encoded = raw_text.encode("ascii", errors="replace")
+        encoded = normalize_newlines(raw_text).encode("ascii", errors="replace")
         if not encoded:
             raise ValueError("Clipboard is empty — nothing to send.")
         self._data = encoded
@@ -352,7 +461,7 @@ class ListenCommand(Command):
 
     def _send_text(self, dev: hid.Device, timeout_ms: int, text: str) -> None:
         """Push text to the keyboard as 0x03 chunks; keyboard types it via send_string()."""
-        encoded = text.encode("ascii", errors="replace")
+        encoded = normalize_newlines(text).encode("ascii", errors="replace")
         if not encoded:
             print("  nothing to send (empty text)")
             return
@@ -424,7 +533,7 @@ class ListenCommand(Command):
         if cmd:
             print(f"Running {label} command: {cmd}", file=sys.stderr)
             try:
-                subprocess.Popen(cmd, shell=True)
+                spawn_shell(cmd)
             except Exception as exc:
                 print(f"Failed to run {label} command: {exc}", file=sys.stderr)
 
@@ -491,7 +600,7 @@ class ListenCommand(Command):
                             if action == "shell":
                                 cmd = entry.get("command", "")
                                 print(f"[btn {btn_id}] running: {cmd}", file=sys.stderr)
-                                subprocess.Popen(cmd, shell=True)
+                                spawn_shell(cmd)
                             elif action == "case-transform":
                                 transform = entry.get("transform", "")
                                 print(f"[btn {btn_id}] case-transform: {transform}", file=sys.stderr)
@@ -663,6 +772,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="List all connected HID devices and exit.")
     parser.add_argument("--debug", action="store_true",
                         help="Enable verbose debug logging to stderr.")
+    parser.add_argument("--wait", action="store_true",
+                        help="If the keyboard is not connected, keep polling until it "
+                             "appears instead of exiting (useful when started at login).")
+    parser.add_argument("--log-file", default=None, metavar="PATH",
+                        help="Append stdout/stderr to this file (needed under pythonw.exe, "
+                             "which has no console). Rotated at ~1 MB.")
 
     subparsers = parser.add_subparsers(dest="command", metavar="COMMAND")
 
@@ -732,6 +847,18 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
 
+    if args.log_file:
+        log_path = os.path.expanduser(os.path.expandvars(args.log_file))
+        os.makedirs(os.path.dirname(os.path.abspath(log_path)), exist_ok=True)
+        try:
+            if os.path.getsize(log_path) > 1_000_000:
+                os.replace(log_path, log_path + ".1")
+        except OSError:
+            pass
+        log_fh = open(log_path, "a", buffering=1, encoding="utf-8", errors="replace")
+        sys.stdout = sys.stderr = log_fh
+        print(f"--- qmk_hid_tool started {time.strftime('%Y-%m-%d %H:%M:%S')} ---")
+
     logging.basicConfig(
         level=logging.DEBUG if args.debug else logging.WARNING,
         format="%(levelname)s %(name)s: %(message)s",
@@ -763,6 +890,11 @@ def main() -> None:
         parser.error("--vid and --pid are required to send a command.")
 
     device_info = find_device(args.vid, args.pid, args.usage_page, args.usage)
+    if device_info is None and args.wait:
+        print(f"Waiting for keyboard VID=0x{args.vid:04X} PID=0x{args.pid:04X}…")
+        while device_info is None:
+            time.sleep(2)
+            device_info = find_device(args.vid, args.pid, args.usage_page, args.usage)
     if device_info is None:
         sys.exit(
             f"Device VID=0x{args.vid:04X} PID=0x{args.pid:04X} not found "
