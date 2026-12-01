@@ -72,6 +72,7 @@ cp "$REPO_DIR/hid_clipboard.h" "$KEYMAP_DIR/hid_clipboard.h"
 cp "$REPO_DIR/totp.c" "$KEYMAP_DIR/totp.c"
 cp "$REPO_DIR/totp.h" "$KEYMAP_DIR/totp.h"
 cp "$REPO_DIR/rules.mk" "$KEYMAP_DIR/rules.mk"
+cp "$REPO_DIR/info.json" "$QMK_DIR/keyboards/$KEYBOARD/info.json"
 cp "$REPO_DIR/autocorrect_dictionary.txt" "$KEYMAP_DIR/autocorrect_dictionary.txt"
 
 echo "Generating autocorrect data..."
