@@ -27,7 +27,7 @@ keymap.template.c           Public keymap template (markers for private injectio
 keymap.c                    Generated — do not edit directly
 hid_clipboard.c/.h          Raw HID clipboard & button module (standalone, no community module)
 totp.c/.h                   HMAC-SHA1 and Base32 TOTP implementation
-config.h                    Keyboard config (tapping term, button repeat mask, EE_HANDS, audio, etc.)
+config.h                    Keyboard config (tapping term, button repeat mask, split master side, audio, etc.)
 halconf.h / mcuconf.h       Hardware abstraction config for Elite-Pi (RP2040)
 rules.mk                    QMK feature flags
 user_song_list.h            Song array declarations for SONG_NEXT cycling

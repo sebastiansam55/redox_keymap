@@ -3,12 +3,13 @@
 #define HID_BTN_REPEAT_MASK ((1ULL << 31) | (1ULL << 32) | (1ULL << 33) | (1ULL << 34))
 
 // Split keyboard handedness & USB detection
-#ifdef MASTER_RIGHT
-#undef MASTER_RIGHT
-#endif
+// #ifdef MASTER_RIGHT
+// #undef MASTER_RIGHT
+// #endif
 // #define MASTER_LEFT
-#define EE_HANDS
-#define SPLIT_USB_DETECT
+#define MASTER_RIGHT
+// #define EE_HANDS
+// #define SPLIT_USB_DETECT
 
 // Tapping term for Tap Dance, LT, etc. (default is 200)
 #define TAPPING_TERM 400
