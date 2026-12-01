@@ -20,3 +20,7 @@ isntall -> install
 reseting -> resetting
 recipt -> receipt
 intstall -> install
+eles -> else
+workfglow -> workflow
+inconvience -> inconvenience
+inforamtion -> information
